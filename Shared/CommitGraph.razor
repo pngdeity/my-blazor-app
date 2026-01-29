@@ -1,0 +1,188 @@
+@using System.Text.Json
+@using BlazorApp.Services
+@using BlazorApp.Models
+@inject IGitService GitService
+
+<div class="commit-graph-container">
+    @* The SVG acts as a background layer for the connections and nodes *@
+    <svg width="100%" height="@(_commits.Count * _rowHeight)" class="commit-graph-svg">
+        
+        @* 1. Draw connections (railway lines) *@
+        @foreach (var connection in _connections)
+        {
+            <path d="@connection.Path"
+                  stroke="@GetColor(connection.ColorIndex)"
+                  stroke-width="2"
+                  fill="none" 
+                  stroke-linecap="round"/>
+        }
+
+        @* 2. Draw commit nodes (dots) *@
+        @foreach (var node in _nodes)
+        {
+            <circle cx="@(GetX(node.Lane))"
+                    cy="@(GetY(node.Index))"
+                    r="4"
+                    fill="@GetColor(node.ColorIndex)"
+                    stroke="white"
+                    stroke-width="2" />
+        }
+    </svg>
+
+    @* The textual list of commits *@
+    <div class="commit-list">
+        @foreach (var commit in _commits)
+        {
+            <div class="commit-row" style="height: @(_rowHeight)px; line-height: @(_rowHeight)px;">
+                @* Spacer pushes text to the right based on max graph width *@
+                <div class="commit-spacer" style="width: @(GetX(_maxLanes) + 25)px;"></div>
+                
+                <div class="commit-content">
+                    <span class="commit-message" title="@commit.Message">@commit.Message</span>
+                    <div class="commit-meta">
+                        <span class="commit-author">@commit.AuthorName</span>
+                        <span class="commit-date">@commit.CommittedDate.ToString("MMM dd, yyyy")</span>
+                    </div>
+                    <span class="commit-hash">@commit.ShortHash</span>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public string RepositoryId { get; set; } = string.Empty;
+    [Parameter] public string Branch { get; set; } = "main";
+
+    // Visual configuration
+    private const int _rowHeight = 36;
+    private const int _laneWidth = 18;
+    private const int _paddingLeft = 15;
+    
+    private List<CommitModel> _commits = new();
+    private List<GraphNode> _nodes = new();
+    private List<GraphConnection> _connections = new();
+    private int _maxLanes = 0;
+
+    // GitHub-like color palette
+    private readonly string[] _colors = { "#2cbe4e", "#f1e05a", "#e34c26", "#563d7c", "#41b883", "#b07219" };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrEmpty(RepositoryId))
+        {
+            _commits = await GitService.GetCommitsAsync(RepositoryId, Branch);
+            CalculateGraphTopology();
+        }
+    }
+
+    private void CalculateGraphTopology()
+    {
+        _nodes.Clear();
+        _connections.Clear();
+        
+        // "activeLanes" tracks which commit hash is currently at the "tip" of each visual lane.
+        // Index = Lane ID, Value = Commit Hash expected next in this lane.
+        var activeLanes = new List<string?>(); 
+
+        for (int i = 0; i < _commits.Count; i++)
+        {
+            var commit = _commits[i];
+            
+            // --- Step 1: Assign Lane to Current Commit ---
+            // If this commit is the parent of a previous commit, it inherits that lane.
+            int myLane = activeLanes.IndexOf(commit.Hash);
+            
+            // If not found, it's a new branch tip (or the very first commit we see)
+            if (myLane == -1)
+            {
+                myLane = activeLanes.IndexOf(null); // Reuse empty lane if available
+                if (myLane == -1)
+                {
+                    activeLanes.Add(commit.Hash); // Create new lane
+                    myLane = activeLanes.Count - 1;
+                }
+                else
+                {
+                    activeLanes[myLane] = commit.Hash;
+                }
+            }
+
+            // Create visual node
+            _nodes.Add(new GraphNode(i, myLane, myLane));
+            _maxLanes = Math.Max(_maxLanes, activeLanes.Count);
+
+            // --- Step 2: Route Parents (Create Lines) ---
+            var parents = commit.ParentHashes;
+            
+            if (parents.Any())
+            {
+                // Primary Parent: Continues the current lane vertically
+                activeLanes[myLane] = parents[0];
+                
+                // Draw vertical line to next row (simplified visualization)
+                _connections.Add(new GraphConnection 
+                { 
+                    Path = $"M {GetX(myLane)} {GetY(i)} L {GetX(myLane)} {GetY(i) + _rowHeight}",
+                    ColorIndex = myLane 
+                });
+
+                // Secondary Parents (Merges): Draw bezier curves
+                for (int p = 1; p < parents.Count; p++)
+                {
+                    string parentHash = parents[p];
+                    int parentLane = activeLanes.IndexOf(parentHash);
+
+                    // If parent isn't tracked yet, allocate a lane for it
+                    if (parentLane == -1)
+                    {
+                        parentLane = activeLanes.IndexOf(null);
+                        if (parentLane == -1)
+                        {
+                            activeLanes.Add(parentHash);
+                            parentLane = activeLanes.Count - 1;
+                        }
+                        else
+                        {
+                            activeLanes[parentLane] = parentHash;
+                        }
+                    }
+
+                    // Draw curve from current node to the parent's lane
+                    _connections.Add(CreateMergeCurve(myLane, i, parentLane));
+                }
+            }
+            else
+            {
+                // Initial commit: this lane ends here
+                activeLanes[myLane] = null;
+            }
+        }
+    }
+
+    private GraphConnection CreateMergeCurve(int startLane, int row, int endLane)
+    {
+        double x1 = GetX(startLane);
+        double y1 = GetY(row);
+        double x2 = GetX(endLane);
+        // Connect to the "entrance" of the next row
+        double y2 = GetY(row) + _rowHeight; 
+
+        // Cubic Bezier for smooth Git-like merge lines
+        // Control points create the "S" shape
+        string path = $"M {x1} {y1} C {x1} {y1 + 15}, {x2} {y2 - 15}, {x2} {y2}";
+
+        return new GraphConnection { Path = path, ColorIndex = endLane };
+    }
+
+    private double GetX(int lane) => _paddingLeft + (lane * _laneWidth);
+    private double GetY(int index) => (index * _rowHeight) + (_rowHeight / 2);
+    private string GetColor(int index) => _colors[index % _colors.Length];
+
+    private record GraphNode(int Index, int Lane, int ColorIndex);
+    private record GraphConnection 
+    { 
+        public string Path { get; init; } = ""; 
+        public int ColorIndex { get; init; } 
+    }
+}

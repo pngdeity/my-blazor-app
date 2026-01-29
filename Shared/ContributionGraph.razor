@@ -1,0 +1,114 @@
+@using System.Globalization
+@using BlazorApp.Services
+@using BlazorApp.Models
+@inject IGitService GitService
+
+<div class="contribution-graph-container">
+    <svg width="100%" viewBox="0 0 @(_graphWidth) @(_graphHeight)" class="js-calendar-graph-svg">
+        <g transform="translate(@_paddingLeft, @_paddingTop)">
+            
+            @* 1. Draw Columns (Weeks) *@
+            @for (int w = 0; w < _weeks.Count; w++)
+            {
+                var week = _weeks[w];
+                <g transform="translate(@(w * 14), 0)">
+                    @foreach (var day in week)
+                    {
+                        @* Render the rect for the day *@
+                        <rect width="10" height="10" 
+                              x="0" y="@(day.DayIndex * 13)" 
+                              class="contribution-day" 
+                              data-level="@day.Data.Level" 
+                              rx="2" ry="2">
+                              
+                            <title>@day.Data.Count contributions on @day.Data.Date.ToString("MMM dd, yyyy")</title>
+                        </rect>
+                    }
+                </g>
+            }
+
+            @* 2. Draw Month Labels *@
+            @foreach (var label in _monthLabels)
+            {
+		<div>
+	                <text x="@(label.X)" y="-8" class="month-label">@label.Text</text>
+		</div>
+            }
+
+            @* 3. Draw Weekday Labels (Mon, Wed, Fri) *@
+            <text x="-25" y="20" class="wday-label">Mon</text>
+            <text x="-25" y="46" class="wday-label">Wed</text>
+            <text x="-25" y="72" class="wday-label">Fri</text>
+        </g>
+    </svg>
+</div>
+
+@code {
+    [Parameter] public string RepositoryId { get; set; } = string.Empty;
+
+    private List<List<DayNode>> _weeks = new();
+    private List<MonthLabel> _monthLabels = new();
+    
+    // Layout Constants
+    private const int _paddingLeft = 30; // Space for Mon/Wed/Fri labels
+    private const int _paddingTop = 20;  // Space for Month labels
+    private int _graphWidth = 750;       // Dynamic based on weeks
+    private int _graphHeight = 128;      // Fixed (7 days * 13px + padding)
+
+    protected override async Task OnInitializedAsync()
+    {
+        var data = await GitService.GetYearlyContributionsAsync(RepositoryId);
+        ProcessDataIntoWeeks(data);
+    }
+
+    private void ProcessDataIntoWeeks(List<ContributionModel> data)
+    {
+        _weeks.Clear();
+        _monthLabels.Clear();
+
+        var currentWeek = new List<DayNode>();
+        string lastMonth = "";
+
+        for (int i = 0; i < data.Count; i++)
+        {
+            var day = data[i];
+            
+            // Start a new week if it's Sunday OR if it's the very first item
+            if (day.Date.DayOfWeek == DayOfWeek.Sunday && currentWeek.Any())
+            {
+                _weeks.Add(currentWeek);
+                currentWeek = new List<DayNode>();
+            }
+
+            // Add Day to current week
+            currentWeek.Add(new DayNode((int)day.Date.DayOfWeek, day));
+
+            // Check for Month Labels
+            // We place a label if the month changed this week
+            string currentMonthName = day.Date.ToString("MMM");
+            if (currentMonthName != lastMonth)
+            {
+                // Only label if we are at least 1 week in (avoid truncated start labels)
+                if (_weeks.Count > 0)
+                {
+                    // Calculate X position based on current week index
+                    int xPos = _weeks.Count * 14; 
+                    _monthLabels.Add(new MonthLabel(xPos, currentMonthName));
+                }
+                lastMonth = currentMonthName;
+            }
+        }
+        
+        // Add the final partial week
+        if (currentWeek.Any())
+        {
+            _weeks.Add(currentWeek);
+        }
+
+        // Adjust graph width to fit content
+        _graphWidth = (_weeks.Count * 14) + _paddingLeft + 10;
+    }
+
+    private record DayNode(int DayIndex, ContributionModel Data);
+    private record MonthLabel(int X, string Text);
+}
