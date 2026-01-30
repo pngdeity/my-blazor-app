@@ -1,0 +1,70 @@
+@page "/"
+
+<PageTitle>Birthday Checker</PageTitle>
+
+<div class="birthday-container">
+    <h1>Birthday Checker</h1>
+
+    @if (!isLoading && isBirthday == null)
+    {
+        <p>Please enter your birthday:</p>
+        <div>
+            <input type="date" @bind="birthday" />
+            <button class="btn btn-primary" @onclick="CheckBirthday">Check</button>
+        </div>
+    }
+    else if (isLoading)
+    {
+        <div class="spinner"></div>
+        <p>Checking...</p>
+    }
+    else if (isBirthday == true)
+    {
+        <div class="congrats">
+            <h2>🎉 Happy Birthday! 🎂</h2>
+            <p>Wishing you a fantastic day filled with joy!</p>
+            <button class="btn btn-secondary mt-3" @onclick="Reset">Check Another</button>
+        </div>
+    }
+    else if (isBirthday == false)
+    {
+        <div class="calm">
+            <h2>Today is not your birthday.</h2>
+            <p>It is a normal day. Carry on.</p>
+            <button class="btn btn-secondary mt-3" @onclick="Reset">Check Another</button>
+        </div>
+    }
+</div>
+
+@code {
+    private DateOnly? birthday;
+    private bool isLoading = false;
+    private bool? isBirthday = null;
+
+    private async Task CheckBirthday()
+    {
+        if (birthday == null) return;
+
+        isLoading = true;
+        // Simulate a network request or processing time
+        await Task.Delay(2000);
+
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (birthday.Value.Month == today.Month && birthday.Value.Day == today.Day)
+        {
+            isBirthday = true;
+        }
+        else
+        {
+            isBirthday = false;
+        }
+
+        isLoading = false;
+    }
+
+    private void Reset()
+    {
+        isBirthday = null;
+        birthday = null;
+    }
+}
